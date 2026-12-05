@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flock Snatchers v0.3</title>
+<style>
+  html,body{margin:0;height:100%;background:#0f1a12;color:#dfe6da;font:13px/1.35 system-ui,Segoe UI,sans-serif;overflow:hidden;user-select:none}
+  #wrap{position:relative;height:100%;overflow:hidden}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:none}
+  #panel{position:absolute;top:0;right:0;bottom:0;width:320px;padding:12px 14px;background:rgba(22,29,24,.97);overflow:auto;border-left:1px solid #26332a;box-sizing:border-box;
+    transform:translateX(100%);transition:transform .18s ease-out;box-shadow:-8px 0 24px rgba(0,0,0,.4)}
+  #panel.open{transform:none}
+  #panel .close{float:right;margin-top:-2px}
+  #hud{position:absolute;top:8px;left:10px;max-width:440px;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.7)}
+  #hud .zn{font-weight:700;font-size:14px}
+  #hud .tw{font-size:12px;color:#c9d6c4}
+  #hud #wallet{margin:6px 0 2px}
+  #hud #goal{background:rgba(20,32,23,.72);text-shadow:none;margin:6px 0}
+  #bShop{pointer-events:auto;background:rgba(38,56,42,.9);color:#e4ecdf;border:1px solid #4b6a52;border-radius:6px;padding:5px 10px;font:inherit;font-weight:600;cursor:pointer}
+  #bShop.hot{border-color:#b6ff7a;box-shadow:0 0 8px rgba(182,255,122,.45)}
+  h1{font-size:15px;margin:0 0 2px}
+  h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#8fa08f;margin:14px 0 6px}
+  h2 small{text-transform:none;letter-spacing:0;color:#6f806f}
+  details.help{color:#9fb09f;font-size:12px;margin:4px 0}
+  details.help summary{cursor:pointer;color:#b8c8b8}
+  kbd{background:#26332a;border-radius:3px;padding:0 4px;font-size:11px}
+  #zones{display:flex;gap:4px;margin:8px 0 4px}
+  .zone{flex:1;background:#1f2a22;color:#e4ecdf;border:1px solid #2f4034;border-radius:6px;padding:5px 6px;cursor:pointer;font:inherit;font-size:12px;text-align:left}
+  .zone.on{border-color:#b6ff7a;background:#26382a}
+  .zone:disabled{opacity:.45;cursor:default}
+  .zone small{display:block;color:#8fa08f;font-size:10.5px}
+  #wallet{display:flex;flex-wrap:wrap;gap:4px 10px;margin:8px 0 2px;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+  .chip{display:flex;align-items:center;gap:5px}
+  .dot{width:11px;height:11px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.5)}
+  #goal{background:#1c2a1f;border-left:3px solid #b6ff7a;padding:5px 8px;margin:8px 0;font-size:12px;color:#d6f5c8}
+  #stats div{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+  #stats b{color:#fff}
+  .up{display:block;width:100%;text-align:left;background:#1f2a22;color:#e4ecdf;border:1px solid #2f4034;border-radius:6px;padding:6px 8px;margin:4px 0;cursor:pointer;font:inherit}
+  .up:hover:not(:disabled){background:#28382c;border-color:#4b6a52}
+  .up:disabled{opacity:.45;cursor:default}
+  .up.afford{border-color:#7bd46a}
+  .up .t{display:flex;justify-content:space-between;font-weight:600;align-items:center}
+  .up .d{color:#9fb09f;font-size:11.5px}
+  .up .c{color:#b6ff7a;display:flex;align-items:center;gap:4px}
+  .up.maxed .c{color:#888}
+  .up.research .c{color:#8fd3ff}
+  #reportBox{background:#1d2530;border:1px solid #33445a;border-radius:6px;padding:8px}
+  #reportBox .big{font-size:16px;font-weight:700;color:#8fd3ff}
+  #bReport{width:100%;margin-top:6px;padding:7px;border-radius:6px;border:1px solid #4a6a8a;background:#26405a;color:#e6f2ff;font:inherit;font-weight:700;cursor:pointer}
+  #bReport:disabled{opacity:.45;cursor:default}
+  #bReport.arm{background:#7a4a1a;border-color:#c08040}
+  #dev{display:none}
+  .row{display:grid;grid-template-columns:100px 1fr 44px;align-items:center;gap:6px;margin:3px 0}
+  .row input{width:100%}
+  .row span{text-align:right;font-variant-numeric:tabular-nums}
+  button.small{background:#26332a;color:#dfe6da;border:1px solid #3a4a3e;border-radius:4px;padding:3px 7px;margin:2px 2px 0 0;cursor:pointer;font:inherit;font-size:12px}
+  label.tog{font-size:12px;color:#9fb09f;display:flex;gap:6px;align-items:center;margin:4px 0}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div class="zn" id="hudZone"></div><div class="tw" id="hudTwist"></div>
+    <div id="wallet"></div>
+    <div id="goal"></div>
+    <button id="bShop">Upgrades <kbd>E</kbd></button>
+  </div>
+  <div id="panel">
+    <button class="small close" id="bClose">✕ close <kbd>E</kbd></button>
+    <h1>🛸 Flock Snatchers <small style="color:#7f907f">v0.3</small></h1>
+    <details class="help"><summary>How to play</summary>
+      Your saucer barely bothers sheep on its own: <b>Hum</b> is what pushes them. Herd them into the <b>tractor beam</b>. Beaming many in a row = <b>Herd Haul</b> multiplier.
+      Rush sheep and they <b>panic</b>, bolt and may <b>escape</b>.<br>
+      <kbd>Hold L-mouse</kbd> Hum (stronger push)<br>
+      <kbd>Hold R-click</kbd> aim, release to throw a clover lure (once unlocked); <kbd>Space</kbd> drops it under you. Calm sheep in its ring graze around it and ignore the saucer unless you Hum at them.<br>
+      Each breed gives its <b>own fleece</b>, spent in that zone's saucer shop. Saucer upgrades are <b>per zone</b>.<br>
+      <b>Beam-up Report</b>: converts this run's score into <b>Research</b> (permanent) and resets all saucer upgrades and fleece.<br>
+      <kbd>E</kbd>/<kbd>Tab</kbd> open/close this shop (the saucer hovers in place while it is open)<br>
+      <kbd>D</kbd> dev panel
+    </details>
+    <div id="zones"></div>
+    <h2>Saucer upgrades <small>this zone · reset by Report</small></h2>
+    <div id="ups"></div>
+    <h2>Beam-up Report</h2>
+    <div id="reportBox"></div>
+    <div id="rlWrap" style="display:none">
+      <h2>Research Lab <small id="resAmt"></small></h2>
+      <div id="rl"></div>
+      <label class="tog" id="autoTog" style="display:none"><input type="checkbox" id="autoChk" checked> Auto-fabricator on</label>
+    </div>
+    <h2>Stats</h2>
+    <div id="stats"></div>
+    <div id="dev">
+      <h2>Dev tuning</h2>
+      <div id="sliders"></div>
+      <button class="small" id="bCash">+1000 each fleece</button><button class="small" id="bRes">+20 Research</button><button class="small" id="bScore">+2000 score</button><br>
+      <button class="small" id="bFlock">Spawn flock</button><button class="small" id="bClear">Clear sheep</button>
+    </div>
+    <div style="margin-top:10px"><button class="small" id="bWipe">Wipe save</button></div>
+  </div>
+</div>
+<script>
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0;
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+let grassCanvas = null;
+function resize() {
+  const r = cv.getBoundingClientRect();
+  W = Math.max(1, r.width); H = Math.max(1, r.height);
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  buildGrass();
+}
+addEventListener('resize', resize);
+
+// ================== Tuning (dev) ==================
+const T = {
+  calmSpeed: 16, panicSpeed: 150, cohesion: 1.0, panicAt: 0.85,
+  fearDecay: 0.35, contagion: 0.9, spawnEvery: 6, maxSheep: 140,
+  boltTime: 2.5, followSpeed: 50, lureCooldown: 8, idleInfluence: 0.25, pushSpeed: 40, herdBond: 0.6, humHuddle: 0.7, herdRelay: 0.5, hummedFlock: 0.1, lureCalm: 0.65, // tuned by playtest 2026-12-05
+};
+const SLIDERS = [
+  ['calmSpeed', 'Calm speed', 0, 60, 1], ['panicSpeed', 'Panic speed', 60, 300, 5],
+  ['cohesion', 'Flocking', 0, 3, 0.05], ['panicAt', 'Panic at fear', 0.4, 1, 0.01],
+  ['fearDecay', 'Fear decay/s', 0.05, 1.5, 0.05], ['contagion', 'Fear contagion', 0, 3, 0.05],
+  ['spawnEvery', 'Flock every s', 1, 20, 0.5], ['maxSheep', 'Max sheep', 30, 500, 10],
+  ['boltTime', 'Bolt time s', 0.5, 6, 0.1], ['followSpeed', 'Lure walk spd', 20, 200, 5], ['lureCooldown', 'Lure cooldown s', 0, 30, 1],
+  ['idleInfluence', 'No-Hum influence', 0, 1, 0.05], ['pushSpeed', 'Hum push trot', 0, 120, 5],
+  ['herdBond', 'Herd bond (push)', 0, 1, 0.05], ['humHuddle', 'Huddle when Hummed', 0, 1, 0.05], ['herdRelay', 'Push spreads thru herd', 0, 0.95, 0.05], ['hummedFlock', 'Loners flock when Hummed', 0, 1, 0.05],
+];
+
+// ================== Breeds ==================
+// flee: how strongly pushed; fearMult: how fast it gets scared; speed: max speed mult; value: run score per sheep
+const BREEDS = {
+  white:  {name:'Woolly',      fleece:'#f3f1ea', face:'#3a332c', r:9,  flee:1,    fearMult:1,   speed:1,    value:1,  flock:1,  note:'flocks when alarmed'},
+  lamb:   {name:'Lamb',        fleece:'#fffaf0', face:'#6b5a4a', r:6,  flee:1.1,  fearMult:1.2, speed:0.9,  value:2,  flock:0.6,note:'follows adults, bleats when alone'},
+  black:  {name:'Black sheep', fleece:'#2b2a2e', face:'#111',    r:11, flee:0.65, fearMult:0.6, speed:0.75, value:5,  flock:0.7,note:'stubborn: needs Hum or power'},
+  grazer: {name:'Mossback',    fleece:'#a9c98a', face:'#3d4a2e', r:10, flee:0.9,  fearMult:0.8, speed:0.85, value:3,  flock:0,  note:'loner, stops to graze'},
+  ram:    {name:'Ram',         fleece:'#d9cdb5', face:'#3a2f24', r:13, flee:0.55, fearMult:0.5, speed:0.9,  value:8,  flock:0,  note:'leader: nearby sheep follow it'},
+  jumpy:  {name:'Goldfleece',  fleece:'#f2c44b', face:'#5a3e10', r:8,  flee:1.5,  fearMult:3,   speed:1.25, value:12, flock:1.2,note:'panics easily, spreads fear'},
+};
+const SCARE_R = 91; // fixed fear distance (independent of Hum radius upgrades)
+const WEIGHTS = {white: 10, lamb: 4, black: 3, grazer: 3, ram: 1.2, jumpy: 1};
+
+// ================== Saucer upgrades (run upgrades, per zone) ==================
+const UPS = [
+  {id:'engine', name:'Saucer engine', desc:'Saucer top speed', max:10, base:8,  grow:1.7, val:l => 180 + l * 60, unit:'px/s'},
+  {id:'hum',    name:'Hum radius',    desc:'Spook radius (ring)', max:10, base:10, grow:1.7, val:l => 65 + l * 14, unit:'px'},
+  {id:'power',  name:'Hum power',     desc:'Push strength', max:10, base:12, grow:1.75, val:l => 260 + l * 90, unit:''},
+  {id:'beam',   name:'Beam width',    desc:'Tractor beam radius', max:8, base:15, grow:1.8, val:l => 38 + l * 9, unit:'px'},
+  {id:'linger', name:'Beam linger',   desc:'Herd Haul chain window', max:8, base:20, grow:1.8, val:l => 1.0 + l * 0.25, unit:'s'},
+  {id:'calm',   name:'Stealth plating', desc:'Less panic from fast moves', max:6, base:30, grow:2, val:l => Math.round(l * 12), unit:'% calmer'},
+  {id:'lure',   name:'Clover lure',   desc:'Lure radius', max:6, base:60, grow:1.9, val:l => l === 0 ? 0 : 90 + l * 20, unit:'px', unlockText:'Unlock: hold R-click to aim, release to throw a clover that attracts calm sheep (Space drops it under you)'},
+  {id:'throw',  name:'Clover sling',  desc:'Throw range', max:6, base:7, grow:1.8, val:l => 170 + l * 45, unit:'px', needs:'lure'},
+  {id:'lureDur', name:'Fresh clover', desc:'Lure duration', max:6, base:80, grow:1.9, val:l => 5 + l * 2, unit:'s', needs:'lure'},
+  {id:'meadow', name:'Bigger flocks', desc:'Sheep per arrival', max:8, base:25, grow:1.9, val:l => 4 + l * 2, unit:'sheep'},
+  {id:'b_black',  name:'Lure in black sheep', max:1, grow:1, breed:'black'},
+  {id:'b_grazer', name:'Lure in Mossbacks',   max:1, grow:1, breed:'grazer'},
+  {id:'b_lamb',   name:'Lure in lambs',       max:1, grow:1, breed:'lamb'},
+  {id:'b_ram',    name:'Lure in rams',        max:1, grow:1, breed:'ram'},
+  {id:'b_jumpy',  name:'Lure in Goldfleece',  max:1, grow:1, breed:'jumpy'},
+];
+const UPMAP = Object.fromEntries(UPS.map(u => [u.id, u]));
+
+// ================== Zones ==================
+// cur: which fleece pays for each upgrade in this zone. base: per-zone base costs (in that fleece).
+const ZONES = [
+  {id:'meadow', name:'Home Meadow', sub:'Zone 1', breeds:['white', 'black', 'grazer'], scoreMul:1, costMul:1, flee:1, fearMult:1, slope:0,
+   cur:{engine:'white', hum:'white', beam:'white', meadow:'white', b_black:'white', power:'black', calm:'black', linger:'black', b_grazer:'black', lure:'grazer', lureDur:'grazer', throw:'grazer'},
+   base:{engine:8, hum:10, beam:15, meadow:25, b_black:30, power:4, calm:3, linger:6, b_grazer:12, lure:6, lureDur:8, throw:7},
+   // beam in the middle of the meadow (slow small circle), sheep arrive from every edge: short herding distances
+   beam:() => ({x: W * 0.5 + Math.cos(now * 0.12) * 50, y: H * 0.5 + Math.sin(now * 0.12) * 35}), grass:[79, 138, 60], center:true},
+  {id:'hill', name:'Hillside', sub:'Zone 2 · ×2 score', breeds:['white', 'lamb', 'ram', 'jumpy'], scoreMul:2, costMul:2.2, flee:0.85, fearMult:1.15, slope:45,
+   twist:'Slope: sheep drift downhill. Hum PULLS here: drag sheep up to the beam. Throw a clover uphill and lured sheep climb to it on their own',
+   humPull:true, desc:{hum:'Pull radius (ring)', power:'Pull strength & drag speed'},
+   cur:{engine:'white', hum:'white', beam:'white', meadow:'white', b_lamb:'white', linger:'lamb', calm:'lamb', lure:'lamb', throw:'lamb', b_ram:'lamb', power:'ram', lureDur:'ram', b_jumpy:'ram'},
+   base:{engine:8, hum:10, beam:15, meadow:25, b_lamb:30, linger:6, calm:5, lure:6, throw:7, b_ram:15, power:3, lureDur:4, b_jumpy:6},
+   beam:() => ({x: W * 0.55 + Math.sin(now * 0.18) * W * 0.14, y: Math.max(95, H * 0.27)}), /* lower + narrower sweep: shorter uphill trips */ grass:[92, 140, 58]},
+];
+const ZMAP = Object.fromEntries(ZONES.map(z => [z.id, z]));
+
+// ================== Research Lab (meta, permanent) ==================
+const RL = [
+  {id:'zone_hill', name:'Hillside coordinates', desc:'Unlocks zone 2: Hillside (slope, lambs, rams, Goldfleece, ×2 score)', max:1, base:15, grow:1, zone:'hill'},
+  {id:'yield',    name:'Fleece yield', desc:'All fleece gained (doubles each level)', max:8, base:3, grow:2.2, fmt:l => `×${yieldMulOf(l)}`},
+  {id:'discount', name:'Efficient fabricators', desc:'Saucer upgrade costs', max:5, base:5, grow:1.8, fmt:l => `−${l * 8}%`},
+  {id:'head',     name:'Head start', desc:'Each zone starts with Woolly fleece', max:5, base:4, grow:2, fmt:l => `${headStart(l)}`},
+  {id:'magnet',   name:'Sheep magnet', desc:'Time between arrivals', max:5, base:4, grow:1.7, fmt:l => `−${l * 12}%`},
+  {id:'auto',     name:'Auto-fabricator', desc:'Auto-buys the cheapest saucer upgrade you can afford', max:1, base:20, grow:1},
+];
+const yieldMulOf = l => Math.pow(2, l); // x2 per level: the first report should feel big
+const headStart = l => l === 0 ? 0 : 20 * Math.pow(4, l - 1);
+const REPORT_MIN = 1000;
+const reportGain = score => Math.floor(Math.sqrt(score / 10));
+
+// ================== State ==================
+const META = {research: 0, rl: {}, reports: 0, runScore: 0, autoOn: true, bestGain: 0};
+RL.forEach(r => META.rl[r.id] = 0);
+const ZS = {}; // per-zone run state: {lvl, wallet}
+function newZoneState(z) {
+  const lvl = {}; UPS.forEach(u => lvl[u.id] = 0);
+  const wallet = {}; z.breeds.forEach(b => wallet[b] = 0);
+  wallet[z.breeds[0]] += headStart(META.rl.head);
+  return {lvl, wallet};
+}
+const zoneUnlocked = z => z.id === 'meadow' || RL.some(r => r.zone === z.id && META.rl[r.id] > 0);
+let zone = ZONES[0], zs = null, lvl = null;
+
+const cost = u => Math.max(1, Math.round((zone.base[u.id] ?? u.base) * Math.pow(u.grow, lvl[u.id]) * zone.costMul * Math.pow(0.92, META.rl.discount)));
+const rlCost = r => Math.round(r.base * Math.pow(r.grow, META.rl[r.id]));
+const V = id => UPMAP[id].val(lvl[id]);
+const inZone = u => zone.cur[u.id] !== undefined;
+
+let sheep = [], abducting = [], popups = [], puffs = [];
+const ufo = {x: 200, y: 200, vx: 0, vy: 0, tx: 200, ty: 200};
+const input = {hum: false, inside: false, mx: 200, my: 200, shop: false, glide: false, aim: false};
+const clover = {active: false, x: 0, y: 0, t: 0, life: 0, r: 0, cd: 0, fly: null};
+const S = {beamed: 0, hauls: 0, best: 0, bestChain: 0, largest: 0, panics: 0, escaped: 0, panicHinted: false, recent: []};
+const haul = {active: false, chain: 0, value: 0, parts: {}, last: 0};
+let now = 0, spawnTimer = 0.5, gulp = 0, herdInfo = {size: 0, x: 0, y: 0}, herdTimer = 0, autoT = 0;
+
+let pullC = {n: 0, x: 0, y: 0}, pullAcc = {n: 0, x: 0, y: 0};
+function beamPos() { return zone.beam(); }
+
+// On a slope the clover's scent drifts downhill: a wider ring, so a full-range throw uphill still reaches the group
+const lureR = () => V('lure') * (zone.slope ? 1.6 : 1);
+const cloverReady = () => lvl.lure > 0 && !clover.active && !clover.fly && clover.cd <= 0;
+// Where a throw would land: toward the cursor, clamped to the sling range
+function aimTarget() {
+  const dx = input.mx - ufo.x, dy = input.my - ufo.y, d = Math.hypot(dx, dy), R = V('throw'), k = d > R ? R / d : 1;
+  return {x: clamp(ufo.x + dx * k, 12, W - 12), y: clamp(ufo.y + dy * k, 12, H - 12)};
+}
+const arcH = d => 18 + d * 0.32; // apex height of the throw arc
+function throwClover(tx, ty) {
+  ensureAudio();
+  if (lvl.lure === 0) return;
+  if (!cloverReady()) { tone(150, 0.08, 'square', 0.03); return; }
+  const d = Math.hypot(tx - ufo.x, ty - ufo.y);
+  clover.fly = {sx: ufo.x, sy: ufo.y, tx, ty, t: 0, dur: 0.25 + d / 650, h: arcH(d)};
+  tone(520, 0.1, 'sine', 0.04, 1.6);
+}
+function dropClover() { if (input.inside) throwClover(ufo.x, ufo.y); }
+function endClover() { clover.active = false; clover.cd = T.lureCooldown; }
+
+// ================== Save ==================
+const SAVE_KEY = 'flockSnatchers3';
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({META, ZS, zone: zone.id})); } catch (e) {} }
+function load() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) {}
+  if (d && d.META) { Object.assign(META, d.META); META.rl = Object.assign({}, META.rl, d.META.rl); }
+  for (const z of ZONES) if (zoneUnlocked(z)) {
+    const st = d && d.ZS && d.ZS[z.id];
+    ZS[z.id] = newZoneState(z);
+    if (st) { Object.assign(ZS[z.id].lvl, st.lvl); Object.assign(ZS[z.id].wallet, st.wallet); }
+  }
+  const zid = d && d.zone && ZS[d.zone] ? d.zone : 'meadow';
+  setZone(ZMAP[zid], true);
+}
+
+// ================== Zones ==================
+function setZone(z, silent) {
+  if (!silent) finalizeHaul();
+  zone = z; zs = ZS[z.id]; lvl = zs.lvl;
+  sheep = []; abducting = []; puffs = [];
+  clover.active = false; clover.cd = 0; haul.active = false;
+  if (W > 1) { buildGrass(); spawnFlock(10); spawnFlock(8); }
+  spawnTimer = 1;
+  if (!silent) { buildUpButtons(); refreshUI(); save(); }
+}
+
+// ================== Sheep ==================
+function unlockedBreeds() {
+  return zone.breeds.filter((b, i) => i === 0 || lvl['b_' + b] > 0);
+}
+function pickBreed() {
+  const list = unlockedBreeds(); let tot = 0; for (const b of list) tot += WEIGHTS[b];
+  let r = Math.random() * tot; for (const b of list) { r -= WEIGHTS[b]; if (r <= 0) return b; } return list[0];
+}
+function makeSheep(breed, x, y) {
+  const B = BREEDS[breed];
+  return {breed, x, y, vx: 0, vy: 0, r: B.r, fear: 0, heading: Math.random() * 7, wanderT: Math.random() * 3,
+    panicked: false, graze: Math.random() * 2, bob: Math.random() * 7, id: Math.random()};
+}
+function spawnFlock(n) {
+  n = n || V('meadow');
+  n = Math.min(n, T.maxSheep - sheep.length); if (n <= 0) return;
+  let cx, cy;
+  if (zone.slope) { // hillside: sheep wander in along the lower half
+    const left = Math.random() < 0.5; cx = left ? -20 : W + 20; cy = H * 0.45 + Math.random() * (H * 0.4);
+  } else if (zone.center) { // any edge
+    const side = Math.floor(Math.random() * 4);
+    if (side < 2) { cx = side ? W + 20 : -20; cy = 60 + Math.random() * (H - 120); }
+    else { cy = side === 2 ? -20 : H + 20; cx = 60 + Math.random() * (W - 120); }
+  } else {
+    const side = Math.random();
+    cx = side < 0.6 ? -20 : 40 + Math.random() * W * 0.4;
+    cy = side < 0.6 ? 60 + Math.random() * (H - 120) : (side < 0.8 ? -20 : H + 20);
+  }
+  let hadRam = false;
+  for (let i = 0; i < n; i++) {
+    let br = pickBreed(); if (br === 'ram') { if (hadRam) br = zone.breeds[0]; hadRam = true; }
+    const s = makeSheep(br, cx + (Math.random() - 0.5) * 50, cy + (Math.random() - 0.5) * 50);
+    let tx = 80 + Math.random() * (W - 160), ty = zone.slope ? H * 0.45 + Math.random() * H * 0.33 : 60 + Math.random() * (H - 120);
+    if (zone.center) { // settle in the outer ring of the meadow, not on top of the beam
+      const a = Math.atan2(cy - H / 2, cx - W / 2) + (Math.random() - 0.5) * 0.8, k = 0.55 + Math.random() * 0.3;
+      tx = W / 2 + Math.cos(a) * W / 2 * k; ty = H / 2 + Math.sin(a) * H / 2 * k;
+    }
+    const d = Math.hypot(tx - s.x, ty - s.y) || 1; s.vx = (tx - s.x) / d * 30; s.vy = (ty - s.y) / d * 30; s.heading = Math.atan2(s.vy, s.vx);
+    s.entering = 2.5;
+    sheep.push(s);
+  }
+}
+
+// ================== Audio ==================
+let actx = null;
+function ensureAudio() { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } }
+function tone(freq, dur, type, vol, slide) {
+  if (!actx) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+  g.gain.setValueAtTime(vol || 0.06, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+let lastBaa = 0;
+function baa(pitch) { if (!actx || now - lastBaa < 0.12) return; lastBaa = now; tone(260 * pitch, 0.22, 'sawtooth', 0.018, 0.85); }
+
+// ================== Haul ==================
+function bank(s) {
+  const B = BREEDS[s.breed];
+  S.beamed++;
+  if (haul.active && now - haul.last <= V('linger')) haul.chain++;
+  else { finalizeHaul(); haul.active = true; haul.chain = 1; haul.value = 0; haul.parts = {}; }
+  haul.value += B.value; haul.parts[s.breed] = (haul.parts[s.breed] || 0) + 1;
+  haul.last = now; gulp = 1;
+  tone(420 * Math.pow(2, Math.min(haul.chain - 1, 30) / 12), 0.12, 'sine', 0.05, 1.6);
+}
+const haulMult = c => c <= 20 ? 1 + 0.1 * (c - 1) : 2.9 + 0.025 * (c - 20);
+function finalizeHaul() {
+  if (!haul.active) return;
+  const m = haulMult(haul.chain), yieldMul = yieldMulOf(META.rl.yield);
+  const parts = [];
+  for (const b in haul.parts) {
+    const amt = haul.parts[b] * m * yieldMul;
+    zs.wallet[b] = (zs.wallet[b] || 0) + amt;
+    parts.push(`+${fmt(amt)} ${BREEDS[b].name}`);
+  }
+  const score = haul.value * m * zone.scoreMul;
+  META.runScore += score;
+  S.hauls++; S.recent.push({t: now, v: score});
+  if (score > S.best) S.best = Math.round(score); if (haul.chain > S.bestChain) S.bestChain = haul.chain;
+  const b = beamPos();
+  popups.push({x: b.x, y: b.y + (zone.slope ? 120 : -90), text: haul.chain >= 3 ? `HERD HAUL ×${haul.chain}   ${parts.join('  ')}` : parts.join('  '), t: 0, big: haul.chain >= 12, small: haul.chain < 3});
+  if (haul.chain >= 10) { tone(660, 0.3, 'triangle', 0.06); tone(990, 0.4, 'triangle', 0.04); }
+  haul.active = false; save(); refreshUI();
+}
+function fmt(n) { n = Math.floor(n); return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : n.toLocaleString(); }
+
+// ================== Simulation ==================
+const CELL = 40;
+function step(dt) {
+  const humR = V('hum'), power = V('power'), calm = V('calm') / 100;
+  // --- UFO movement: chase cursor with capped speed
+  {
+    // Follow the cursor only while it is on the field and the shop is closed; otherwise hover in place.
+    if (input.inside && !input.shop && !input.aim) { ufo.tx = input.mx; ufo.ty = input.my; } // aiming holds the saucer still
+    let maxV = V('engine');
+    if (input.glide) { // after returning to the field: drift back gently instead of dashing (starts slow, speeds up)
+      if (input.glide === true) input.glide = now || 1e-6; // remember when the glide started
+      if (Math.hypot(ufo.tx - ufo.x, ufo.ty - ufo.y) < 12) input.glide = false;
+      else maxV = Math.min(maxV, 80 + 60 * (now - input.glide));
+    }
+    const dx = ufo.tx - ufo.x, dy = ufo.ty - ufo.y, d = Math.hypot(dx, dy);
+    const want = Math.min(maxV, d * 6);
+    const dvx = d > 0.5 ? dx / d * want : 0, dvy = d > 0.5 ? dy / d * want : 0;
+    const k = Math.min(1, 10 * dt);
+    ufo.vx += (dvx - ufo.vx) * k; ufo.vy += (dvy - ufo.vy) * k;
+    ufo.x += ufo.vx * dt; ufo.y += ufo.vy * dt;
+  }
+  const ufoSpeed = Math.hypot(ufo.vx, ufo.vy);
+  const humming = input.hum && input.inside;
+  const pulling = humming && !!zone.humPull;
+  const beam = beamPos(), beamR = V('beam');
+
+  if (clover.active) { clover.t += dt; if (clover.t >= clover.life) endClover(); }
+  else if (clover.cd > 0) clover.cd = Math.max(0, clover.cd - dt);
+  if (clover.fly) {
+    const f = clover.fly; f.t += dt;
+    if (f.t >= f.dur) { // lands: the lure starts working
+      Object.assign(clover, {active: true, x: f.tx, y: f.ty, t: 0, life: V('lureDur'), r: lureR(), fly: null});
+      for (let k = 0; k < 5; k++) puffs.push({x: f.tx + (Math.random() - 0.5) * 14, y: f.ty + 4, t: Math.random() * 0.2});
+      tone(700, 0.08, 'sine', 0.05, 0.6);
+    }
+  }
+
+  // --- spatial grid
+  const grid = new Map();
+  for (let i = 0; i < sheep.length; i++) {
+    const s = sheep[i], key = ((s.x / CELL) | 0) * 4096 + ((s.y / CELL) | 0);
+    let a = grid.get(key); if (!a) grid.set(key, a = []); a.push(i);
+  }
+  const rams = sheep.filter(s => s.breed === 'ram');
+  // centroid of the sheep pulled last step (pullC), and the accumulator for this step (pullN)
+  pullC = pullAcc.n ? {n: pullAcc.n, x: pullAcc.x / pullAcc.n, y: pullAcc.y / pullAcc.n} : {n: 0, x: 0, y: 0};
+  const pullN = pullAcc = {n: 0, x: 0, y: 0};
+
+  for (let i = 0; i < sheep.length; i++) {
+    const s = sheep[i], B = BREEDS[s.breed];
+    const fleeK = B.flee * zone.flee, fearK = B.fearMult * zone.fearMult;
+    let ax = 0, ay = 0;
+    let n = 0, cx = 0, cy = 0, avx = 0, avy = 0, fearIn = 0, nAdult = null, nAdultD = 1e9;
+    let rK = 0, rx = 0, ry = 0, direct = false; // push relayed from Hummed neighbours
+    let luredNb = 0; // neighbours already heading to the clover
+    const gx = (s.x / CELL) | 0, gy = (s.y / CELL) | 0;
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const arr = grid.get((gx + ox) * 4096 + gy + oy); if (!arr) continue;
+      for (const j of arr) {
+        if (j === i) continue; const o = sheep[j];
+        const dx = o.x - s.x, dy = o.y - s.y, d2 = dx * dx + dy * dy;
+        if (d2 > 55 * 55) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        n++; cx += o.x; cy += o.y; avx += o.vx; avy += o.vy;
+        const spread = o.breed === 'jumpy' ? 2.2 : 1;
+        if (o.fear > s.fear) fearIn = Math.max(fearIn, (o.fear - s.fear) * spread);
+        if (o.lured > 0) luredNb++;
+        if (o.shoved > 0 && o.shoveK > 0) { rK = Math.max(rK, o.shoveK); rx += o.pdx * o.shoveK; ry += o.pdy * o.shoveK; }
+        const minD = s.r + o.r + 3;
+        if (d < minD) { const push = (minD - d) * 26; ax -= dx / d * push; ay -= dy / d * push; }
+        if (s.breed === 'lamb' && o.breed !== 'lamb' && d < nAdultD) { nAdultD = d; nAdult = o; }
+      }
+    }
+    const dxu = s.x - ufo.x, dyu = s.y - ufo.y, du = Math.hypot(dxu, dyu) || 0.01;
+    // Loner breeds (Mossback, ram) ignore the flock when calm, but join the block while they are being herded
+    const herded = s.shoved > 0 || (humming && !pulling && du < humR);
+    const flockK = herded ? Math.max(B.flock, T.hummedFlock) : B.flock;
+    // Without Hum the saucer is only a faint presence (T.idleInfluence); Hum is the real herding tool.
+    const idle = T.idleInfluence;
+    // Fear comes from a FIXED scare distance, so Hum radius/power upgrades widen the push without adding panic.
+    const aware = SCARE_R * (s.breed === 'jumpy' ? 1.35 : 1) * (humming ? 1 : 0.75);
+    const pushR = Math.max(humR, aware);
+    // Clover: lured sheep ignore the saucer unless it Hums at them
+    let dc = 1e9, dxc = 0, dyc = 0;
+    if (clover.active) { dxc = clover.x - s.x; dyc = clover.y - s.y; dc = Math.hypot(dxc, dyc) || 0.01; }
+    // Any sheep that is not alarmed takes the bait (Hum alone caps fear at 0.6, so freshly herded sheep follow at once),
+    // and flockmates of lured sheep follow them in from up to twice the ring
+    const inClover = clover.active && (dc < clover.r || (luredNb > 0 && dc < clover.r * 2)) && !s.panicked && (s.fear < T.lureCalm || s.lured > 0);
+    const hummedAt = humming && du < aware;
+    const shielded = inClover && !hummedAt;
+    if (du < aware && !shielded) {
+      const threat = 1 - du / aware;
+      const presence = pulling ? 0.3 : humming ? 1 : idle; // being tractored is calmer than being shoved
+      if (s.fear < 0.6) s.fear += threat * 1.4 * fearK * presence * dt;
+      const speedFactor = (ufoSpeed / 260) * (1 - calm);
+      s.fear += threat * speedFactor * fearK * (pulling ? 0.8 : humming ? 1.6 : idle * 1.5) * 1.6 * dt;
+    }
+    s.fear += fearIn * T.contagion * (shielded ? 0.2 : 1) * dt;
+    if (s.breed === 'lamb' && (!nAdult || nAdultD > 90) && s.entering === undefined && !shielded) s.fear += 0.12 * dt;
+    s.fear -= T.fearDecay * (s.breed === 'grazer' ? 2.5 : 1) * dt;
+    if (shielded) s.fear = Math.max(0, s.fear - 0.3 * dt);
+    s.fear = clamp(s.fear, 0, 1);
+    // --- panic: bolt away; escape if reaching the edge
+    if (!s.panicked && s.fear > T.panicAt) {
+      s.panicked = true; s.panicT = T.boltTime;
+      s.boltDir = Math.atan2(dyu, dxu) + (Math.random() - 0.5) * 1.2;
+      S.panics++; baa(B.r < 8 ? 1.6 : B.r > 11 ? 0.7 : 1);
+      if (!S.panicHinted) { S.panicHinted = true; popups.push({x: s.x, y: s.y - 30, text: 'PANIC! Bolting sheep can escape the meadow', t: 0, small: true, warn: true}); }
+    }
+    if (s.panicked) { s.panicT -= dt; if (s.panicT <= 0 && s.fear < T.panicAt) s.panicked = false; }
+
+    if (s.panicked) {
+      ax += Math.cos(s.boltDir) * 700; ay += Math.sin(s.boltDir) * 700;
+      if (Math.random() < dt * 0.8) s.boltDir += (Math.random() - 0.5) * 0.8;
+      if (Math.random() < dt * 8) puffs.push({x: s.x, y: s.y + s.r * 0.6, t: 0});
+    } else if (shielded) {
+      // lured: ignores the saucer
+    } else if (pulling && du < humR) {
+      // Hillside: Hum is a tractor field that drags sheep toward the saucer; they settle in a ring under it
+      const settle = 10 + s.r;
+      if (du > settle) { const f = power * 1.1 * (0.85 + 0.3 * du / humR); ax -= dxu / du * f; ay -= dyu / du * f; } // strongest at the rim so the herd holds together
+      else { s.vx *= 0.92; s.vy *= 0.92; }
+      // keep the pulled herd's centre of mass under the saucer: shift every pulled sheep by the centroid error
+      if (pullC.n >= 2) {
+        const ex = ufo.x - pullC.x, ey = ufo.y - pullC.y, e = Math.hypot(ex, ey), fe = Math.min(e * 7, power * 0.8);
+        if (e > 1) { ax += ex / e * fe; ay += ey / e * fe; }
+      }
+      s.tractor = 0.25; pullN.n++; pullN.x += s.x; pullN.y += s.y;
+    } else if (du < humR) {
+      const f = power * (0.35 + 0.65 * (1 - du / humR)) * fleeK * (humming ? 2.2 : idle);
+      if (humming) s.shoved = 0.3; // Hummed sheep can trot away even when calm (speed set below)
+      // Herd bond: flee away from the saucer as seen from the local group's centre, not from this sheep's own spot,
+      // so sheep on either side of the saucer move the same way instead of splitting apart.
+      let px = dxu / du, py = dyu / du;
+      if (n > 0 && flockK > 0 && T.herdBond > 0) {
+        const gx = (cx + s.x) / (n + 1) - ufo.x, gy = (cy + s.y) / (n + 1) - ufo.y, gd = Math.hypot(gx, gy);
+        if (gd > 8) { const k = T.herdBond * Math.min(1, flockK); px = px * (1 - k) + gx / gd * k; py = py * (1 - k) + gy / gd * k; const pl = Math.hypot(px, py) || 1; px /= pl; py /= pl; }
+      }
+      ax += px * f; ay += py * f;
+      if (humming) { direct = true; s.shoveK = 1; s.pdx = px; s.pdy = py; }
+    } else if (!pulling && du < pushR && s.fear > 0.15) {
+      const f = power * 0.25 * s.fear * fleeK * (humming ? 1 : idle);
+      ax += dxu / du * f; ay += dyu / du * f;
+    }
+    // Herd relay: sheep next to Hummed sheep trot along in the same direction (fading per sheep), so the
+    // front of the herd keeps pace with the back instead of holding it at calm walking speed.
+    if (!direct && !s.panicked && !shielded && !(s.tractor > 0) && (B.flock > 0 || T.hummedFlock > 0) && rK * T.herdRelay > 0.15) {
+      const k = rK * T.herdRelay, rl = Math.hypot(rx, ry) || 1;
+      s.shoveK = k; s.shoved = 0.3; s.pdx = rx / rl; s.pdy = ry / rl;
+      const f = power * 0.8 * k * fleeK; ax += s.pdx * f; ay += s.pdy * f;
+    }
+    if (s.tractor > 0) s.tractor -= dt;
+    if (s.shoved > 0) { s.shoved -= dt; if (s.shoved <= 0) s.shoveK = 0; }
+    if (shielded && !s.panicked) {
+      const stopAt = 18 + s.r * 1.5;
+      if (dc > stopAt) { ax += dxc / dc * 220; ay += dyc / dc * 220; s.graze = 0; }
+      else { s.graze = 0.5; s.vx *= 0.9; s.vy *= 0.9; }
+      s.lured = 0.3;
+    }
+    if (s.lured > 0) s.lured -= dt;
+
+    if (n > 0 && flockK > 0 && !s.panicked) {
+      cx /= n; cy /= n; avx /= n; avy /= n;
+      const alarm = s.shoved > 0 ? Math.max(s.fear, T.humHuddle) : s.fear; // being Hummed makes the flock huddle even when calm
+      const w = T.cohesion * flockK * (0.15 + 1.4 * alarm);
+      ax += (cx - s.x) * 2.2 * w; ay += (cy - s.y) * 2.2 * w;
+      ax += (avx - s.vx) * 1.6 * w; ay += (avy - s.vy) * 1.6 * w;
+    }
+    if (s.breed !== 'ram' && s.breed !== 'grazer' && !s.panicked) {
+      for (const r of rams) { const dx = r.x - s.x, dy = r.y - s.y, d = Math.hypot(dx, dy); if (d < 140 && d > 25) { ax += dx / d * 55; ay += dy / d * 55; ax += (r.vx - s.vx) * 0.8; ay += (r.vy - s.vy) * 0.8; } }
+    }
+    if (nAdult && nAdultD > 18) { const dx = nAdult.x - s.x, dy = nAdult.y - s.y; ax += dx / nAdultD * 90; ay += dy / nAdultD * 90; }
+    s.wanderT -= dt;
+    if (s.wanderT <= 0) { s.heading += (Math.random() - 0.5) * 2; s.wanderT = 1 + Math.random() * 3; s.graze = Math.random() < (s.breed === 'grazer' ? 0.7 : 0.4) ? 1.5 + Math.random() * 3 : 0; }
+    if (s.graze > 0 && s.fear < 0.2) s.graze -= dt;
+    const wanderSpd = (s.graze > 0 && s.fear < 0.2) ? 0 : (s.breed === 'ram' ? 22 : 10);
+    ax += Math.cos(s.heading) * wanderSpd * 2; ay += Math.sin(s.heading) * wanderSpd * 2;
+    // --- zone twist: slope pulls everything downhill, except sheep lured by a clover (they walk uphill to it)
+    if (zone.slope && !shielded) ay += zone.slope * (s.tractor > 0 ? 0.25 : 1); // held sheep barely slide
+    if (s.entering !== undefined) { s.entering -= dt; if (s.entering <= 0) s.entering = undefined; }
+    const m = 30;
+    if (s.entering === undefined && !s.panicked) {
+      if (s.x < m) ax += (m - s.x) * 12; if (s.x > W - m) ax -= (s.x - (W - m)) * 12;
+      if (s.y < m) ay += (m - s.y) * 12; if (s.y > H - m) ay -= (s.y - (H - m)) * 12;
+    }
+    const dbx = beam.x - s.x, dby = beam.y - s.y, db = Math.hypot(dbx, dby);
+    // Lured sheep are busy eating: the beam neither sucks nor takes them until you Hum them in (no clover auto-feeding)
+    if (!shielded && db < beamR * 1.5 && db > 0.1) { const f = 260 * (1 - db / (beamR * 1.5)); ax += dbx / db * f; ay += dby / db * f; }
+
+    s.vx += ax * dt; s.vy += ay * dt;
+    const damp = Math.exp(-2.2 * dt); s.vx *= damp; s.vy *= damp;
+    let maxS = s.panicked ? T.panicSpeed * 1.15 * B.speed
+      : (T.calmSpeed + (T.panicSpeed * 0.6 - T.calmSpeed) * Math.min(1, s.fear * 1.4)) * B.speed;
+    if (s.lured > 0 && !s.panicked) maxS = Math.max(maxS, T.followSpeed * B.speed);
+    if (s.tractor > 0 && !s.panicked) maxS = Math.max(maxS, (35 + power / 10) * B.speed); // pull speed grows with Hum power
+    // Hum push: speed comes from Hum power, not from fear, so a calm push still moves the herd (stubborn breeds trot slower)
+    if (s.shoved > 0 && !s.panicked && T.pushSpeed > 0) maxS = Math.max(maxS, (T.pushSpeed + power / 10) * B.speed * Math.min(1, 0.4 + 0.6 * fleeK));
+    maxS += (s.entering !== undefined ? 30 : 0) + (!shielded && db < beamR * 1.5 ? 60 : 0);
+    const sp = Math.hypot(s.vx, s.vy); if (sp > maxS) { s.vx *= maxS / sp; s.vy *= maxS / sp; }
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    if (s.panicked && (s.x < -s.r || s.x > W + s.r || s.y < -s.r || s.y > H + s.r)) {
+      s.dead = true; S.escaped++;
+      popups.push({x: clamp(s.x, 70, W - 70), y: clamp(s.y, 20, H - 20), text: 'escaped!', t: 0.6, small: true, warn: true});
+      tone(200, 0.25, 'sawtooth', 0.02, 0.5);
+      continue;
+    }
+    if (!s.panicked) { s.x = clamp(s.x, -40, W + 40); s.y = clamp(s.y, -40, H + 40); }
+    if (sp > 4) { const h = Math.atan2(s.vy, s.vx); let dh = h - (s.face || 0); dh = Math.atan2(Math.sin(dh), Math.cos(dh)); s.face = (s.face || 0) + dh * Math.min(1, 8 * dt); }
+    s.bob += dt * (2 + sp * 0.08);
+    if (!shielded && db < beamR * 0.75) { s.dead = true; abducting.push({s, t: 0, x0: s.x, y0: s.y}); }
+  }
+  sheep = sheep.filter(s => !s.dead);
+
+  for (const a of abducting) { a.t += dt; if (a.t >= 0.75 && !a.done) { a.done = true; bank(a.s); } }
+  abducting = abducting.filter(a => a.t < 0.8);
+  if (haul.active && now - haul.last > V('linger')) finalizeHaul();
+
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) { spawnFlock(); spawnTimer = T.spawnEvery * (1 - 0.12 * META.rl.magnet) * (0.7 + Math.random() * 0.6); }
+  herdTimer -= dt; if (herdTimer <= 0) { herdTimer = 0.25; computeHerd(grid); }
+
+  // Auto-fabricator
+  if (META.rl.auto > 0 && META.autoOn) { autoT -= dt; if (autoT <= 0) { autoT = 1.5; autoBuy(); } }
+
+  for (const p of popups) p.t += dt; popups = popups.filter(p => p.t < 2);
+  for (const p of puffs) p.t += dt; puffs = puffs.filter(p => p.t < 0.8);
+  gulp = Math.max(0, gulp - dt * 3);
+  S.recent = S.recent.filter(r => now - r.t < 60);
+}
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+function computeHerd(grid) {
+  const n = sheep.length, par = new Int32Array(n); for (let i = 0; i < n; i++) par[i] = i;
+  const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+  for (let i = 0; i < n; i++) {
+    const s = sheep[i], gx = (s.x / CELL) | 0, gy = (s.y / CELL) | 0;
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const arr = grid.get((gx + ox) * 4096 + gy + oy); if (!arr) continue;
+      for (const j of arr) { if (j <= i || j >= n) continue; const o = sheep[j]; const L = s.r + o.r + 16;
+        if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 < L * L) { const a = find(i), b = find(j); if (a !== b) par[a] = b; } }
+    }
+  }
+  const cnt = new Map(); for (let i = 0; i < n; i++) { const r = find(i); const c = cnt.get(r) || {n: 0, x: 0, y: 0}; c.n++; c.x += sheep[i].x; c.y += sheep[i].y; cnt.set(r, c); }
+  let best = {n: 0, x: 0, y: 0}; for (const c of cnt.values()) if (c.n > best.n) best = c;
+  herdInfo = {size: best.n, x: best.n ? best.x / best.n : 0, y: best.n ? best.y / best.n : 0};
+  if (best.n > S.largest) S.largest = best.n;
+}
+
+// ================== Render ==================
+function buildGrass() {
+  grassCanvas = document.createElement('canvas');
+  grassCanvas.width = W; grassCanvas.height = H;
+  const g = grassCanvas.getContext('2d');
+  const [r0, g0, b0] = zone.grass;
+  if (zone.slope) {
+    const lg = g.createLinearGradient(0, 0, 0, H);
+    lg.addColorStop(0, `rgb(${r0 + 25},${g0 + 25},${b0 + 10})`); lg.addColorStop(1, `rgb(${r0 - 25},${g0 - 30},${b0 - 15})`);
+    g.fillStyle = lg;
+  } else g.fillStyle = `rgb(${r0},${g0},${b0})`;
+  g.fillRect(0, 0, W, H);
+  let seed = zone.slope ? 11 : 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(${60 + rnd() * 30},${120 + rnd() * 40},${50 + rnd() * 20},0.3)`; g.beginPath(); g.ellipse(rnd() * W, rnd() * H, 60 + rnd() * 140, 40 + rnd() * 90, rnd() * 3, 0, Math.PI * 2); g.fill(); }
+  if (zone.slope) { // contour lines + downhill chevrons
+    g.strokeStyle = 'rgba(30,60,20,0.25)'; g.lineWidth = 2;
+    for (let y = 60; y < H; y += 70) { g.beginPath(); for (let x = 0; x <= W; x += 20) { const yy = y + Math.sin(x * 0.01 + y) * 10; x ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke(); }
+    g.fillStyle = 'rgba(30,60,20,0.18)'; g.font = '18px system-ui'; g.textAlign = 'center';
+    for (let y = 100; y < H; y += 140) for (let x = 80; x < W; x += 180) g.fillText('⌄', x + (y % 280 ? 90 : 0), y);
+  }
+  g.strokeStyle = 'rgba(30,70,25,0.45)'; g.lineWidth = 1.2;
+  for (let i = 0; i < W * H / 260; i++) { const x = rnd() * W, y = rnd() * H; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 4, y - 4 - rnd() * 4); g.stroke(); }
+  for (let i = 0; i < W * H / 9000; i++) { g.fillStyle = ['#f4f1d0', '#f7d64a', '#e9a7d8'][i % 3]; g.beginPath(); g.arc(rnd() * W, rnd() * H, 1.6, 0, 7); g.fill(); }
+}
+
+function drawSheep(s, scale, alpha) {
+  const B = BREEDS[s.breed], r = s.r * scale, a = s.face || 0;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(s.x, s.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.ellipse(2, 3, r * 1.2, r * 0.8, 0, 0, 7); ctx.fill();
+  ctx.rotate(a);
+  const hop = Math.sin(s.bob) * (s.panicked ? 1.5 : 0.6);
+  ctx.fillStyle = B.fleece;
+  ctx.beginPath(); ctx.ellipse(0, hop * 0.3, r * 1.15, r * 0.85, 0, 0, 7); ctx.fill();
+  for (let k = 0; k < 5; k++) { const ang = k / 5 * Math.PI * 2 + 0.4; ctx.beginPath(); ctx.arc(Math.cos(ang) * r * 0.75, Math.sin(ang) * r * 0.55 + hop * 0.3, r * 0.45, 0, 7); ctx.fill(); }
+  const grazing = s.graze > 0 && s.fear < 0.2;
+  ctx.fillStyle = B.face; ctx.beginPath(); ctx.ellipse(r * (grazing ? 1.05 : 1.15), 0, r * 0.42, r * 0.32, 0, 0, 7); ctx.fill();
+  if (s.breed === 'ram') { ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(r * 0.95, -r * 0.35, r * 0.28, 0, 5); ctx.stroke(); ctx.beginPath(); ctx.arc(r * 0.95, r * 0.35, r * 0.28, 1.3, 6.3); ctx.stroke(); }
+  ctx.fillStyle = B.face; ctx.beginPath(); ctx.ellipse(r * 0.95, -r * 0.38, r * 0.16, r * 0.08, -0.6, 0, 7); ctx.ellipse(r * 0.95, r * 0.38, r * 0.16, r * 0.08, 0.6, 0, 7); ctx.fill();
+  ctx.restore();
+  if (alpha >= 1) {
+    if (s.panicked) { ctx.fillStyle = '#ff5a3c'; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!!', s.x, s.y - s.r - 6); }
+    else if (s.lured > 0) { ctx.fillStyle = '#7dff5a'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.fillText('♣', s.x, s.y - s.r - 5); }
+    else if (s.breed === 'lamb' && s.fear > 0.3) { ctx.fillStyle = '#ffe28a'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText('?', s.x, s.y - s.r - 5); }
+  }
+}
+
+function draw() {
+  if (grassCanvas) ctx.drawImage(grassCanvas, 0, 0, W, H);
+  const beam = beamPos(), beamR = V('beam'), hot = haul.active ? Math.min(1, haul.chain / 20) : 0;
+
+  ctx.fillStyle = `rgba(${150 + hot * 100},255,${170 - hot * 80},${0.22 + gulp * 0.15})`;
+  ctx.beginPath(); ctx.arc(beam.x, beam.y, beamR * (1 + gulp * 0.05), 0, 7); ctx.fill();
+  ctx.strokeStyle = `rgba(200,255,180,${0.6 + gulp * 0.4})`; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); ctx.lineDashOffset = -now * 30; ctx.stroke(); ctx.setLineDash([]);
+
+  if (clover.active) {
+    const left = 1 - clover.t / clover.life, pop = Math.min(1, clover.t * 5);
+    ctx.fillStyle = 'rgba(140,255,120,0.07)'; ctx.beginPath(); ctx.arc(clover.x, clover.y, clover.r, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(140,255,120,0.45)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 6]); ctx.lineDashOffset = now * 10;
+    ctx.beginPath(); ctx.arc(clover.x, clover.y, clover.r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = '#b6ff7a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(clover.x, clover.y, 14, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2); ctx.stroke();
+    ctx.save(); ctx.translate(clover.x, clover.y); ctx.scale(pop, pop); ctx.fillStyle = left < 0.25 && Math.sin(now * 12) > 0 ? '#9ac86a' : '#3fbf3a';
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; ctx.beginPath(); ctx.arc(Math.cos(a) * 4.5, Math.sin(a) * 4.5, 4.2, 0, 7); ctx.fill(); }
+    ctx.strokeStyle = '#2a7a24'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(3, 9); ctx.stroke(); ctx.restore();
+  }
+  for (const p of puffs) { ctx.fillStyle = `rgba(200,180,140,${0.45 * (1 - p.t / 0.8)})`; ctx.beginPath(); ctx.arc(p.x, p.y, 3 + p.t * 10, 0, 7); ctx.fill(); }
+  for (const s of sheep) drawSheep(s, 1, 1);
+
+  for (const a of abducting) {
+    const k = Math.min(1, a.t / 0.75), e = k * k;
+    const s = a.s; s.x = a.x0 + (beam.x - a.x0) * Math.min(1, k * 3); s.y = a.y0 + (beam.y - a.y0) * Math.min(1, k * 3) - e * 160; s.face = (s.face || 0) + 0.25;
+    drawSheep(s, 1 - e * 0.6, 1 - e * 0.8);
+  }
+
+  const topY = Math.max(26, beam.y - 235);
+  const g = ctx.createLinearGradient(0, topY, 0, beam.y);
+  g.addColorStop(0, 'rgba(190,255,170,0.0)'); g.addColorStop(1, `rgba(190,255,170,${0.18 + hot * 0.15 + gulp * 0.1})`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(beam.x - 22, topY); ctx.lineTo(beam.x + 22, topY); ctx.lineTo(beam.x + beamR, beam.y); ctx.lineTo(beam.x - beamR, beam.y); ctx.closePath(); ctx.fill();
+  drawSaucer(beam.x, topY, 1.5, '#6b7c8f', 8, true);
+
+  if (haul.active) {
+    const left = 1 - (now - haul.last) / V('linger');
+    ctx.strokeStyle = 'rgba(255,240,150,0.95)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(beam.x, beam.y, beamR + 9, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 22px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 4; ctx.strokeText('×' + haul.chain, beam.x, beam.y + beamR + 28); ctx.fillText('×' + haul.chain, beam.x, beam.y + beamR + 28);
+  }
+
+  if (herdInfo.size >= 8) {
+    ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const t = `herd ${herdInfo.size}`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeText(t, herdInfo.x, herdInfo.y - 34); ctx.fillStyle = herdInfo.size >= 25 ? '#ffe36a' : '#ffffff'; ctx.fillText(t, herdInfo.x, herdInfo.y - 34);
+  }
+
+  if (clover.fly) { // in flight: shadow on the ground + clover along the arc
+    const f = clover.fly, k = f.t / f.dur, gx = f.sx + (f.tx - f.sx) * k, gy = f.sy + (f.ty - f.sy) * k, z = 4 * f.h * k * (1 - k);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(gx, gy + 3, 7, 3, 0, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(gx, gy - z); ctx.rotate(now * 14); ctx.fillStyle = '#3fbf3a';
+    for (let q = 0; q < 4; q++) { const a = q * Math.PI / 2; ctx.beginPath(); ctx.arc(Math.cos(a) * 4, Math.sin(a) * 4, 3.8, 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+  if (input.aim && lvl.lure > 0) { // aim preview: range ring, dotted arc, dotted landing circle = lure radius
+    const tg = aimTarget(), d = Math.hypot(tg.x - ufo.x, tg.y - ufo.y), h = arcH(d), ok = cloverReady();
+    const col = ok ? '182,255,122' : '170,170,170';
+    ctx.strokeStyle = 'rgba(' + col + ',0.18)'; ctx.lineWidth = 1; ctx.setLineDash([2, 8]);
+    ctx.beginPath(); ctx.arc(ufo.x, ufo.y, V('throw'), 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(' + col + ',0.9)'; ctx.lineWidth = 2; ctx.setLineDash([3, 7]); ctx.lineDashOffset = -now * 30;
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) { const k = i / 24, x = ufo.x + (tg.x - ufo.x) * k, y = ufo.y + (tg.y - ufo.y) * k - 4 * h * k * (1 - k); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(' + col + ',0.7)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 6]);
+    ctx.beginPath(); ctx.arc(tg.x, tg.y, lureR(), 0, 7); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    ctx.fillStyle = 'rgba(' + col + ',0.12)'; ctx.beginPath(); ctx.arc(tg.x, tg.y, lureR(), 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(' + col + ',0.9)'; ctx.beginPath(); ctx.arc(tg.x, tg.y, 3, 0, 7); ctx.fill();
+  }
+  // player saucer
+  const humR = V('hum');
+  ctx.lineWidth = input.hum ? 2.5 : 1.5;
+  const ringC = zone.humPull ? '215,170,255' : '170,230,255'; // violet ring = pull zone
+  ctx.strokeStyle = input.hum ? 'rgba(' + ringC + ',0.8)' : 'rgba(' + ringC + ',0.35)';
+  ctx.beginPath(); ctx.arc(ufo.x, ufo.y, humR, 0, 7); ctx.stroke();
+  if (lvl.lure > 0) {
+    const ready = cloverReady();
+    const frac = (clover.active || clover.fly) ? 0 : 1 - clover.cd / Math.max(0.01, T.lureCooldown);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(ufo.x - 20, ufo.y + 14, 40, 4);
+    ctx.fillStyle = ready ? '#7dff5a' : '#6a8a5a'; ctx.fillRect(ufo.x - 20, ufo.y + 14, 40 * frac, 4);
+  }
+  if (input.hum) { for (let k = 0; k < 2; k++) { let ph = ((now * 2 + k * 0.5) % 1); if (zone.humPull) ph = 1 - ph; ctx.strokeStyle = `rgba(${ringC},${0.5 * (zone.humPull ? ph : 1 - ph)})`; ctx.beginPath(); ctx.arc(ufo.x, ufo.y, humR * ph, 0, 7); ctx.stroke(); } }
+  drawSaucer(ufo.x, ufo.y, 1, '#a9b7c6', 2 + lvl.engine, false);
+  if (input.inside && !input.shop && !input.aim) { const mx = input.mx, my = input.my;
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(mx - 5, my); ctx.lineTo(mx + 5, my); ctx.moveTo(mx, my - 5); ctx.lineTo(mx, my + 5); ctx.stroke(); }
+
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, 2 * (1 - p.t / 2));
+    ctx.font = (p.big ? 'bold 20px' : p.small ? 'bold 13px' : 'bold 15px') + ' system-ui';
+    const tw = ctx.measureText(p.text).width;
+    const x = clamp(p.x, tw / 2 + 8, W - tw / 2 - 8), y = clamp(p.y - p.t * 30, 20, H - 20);
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.strokeText(p.text, x, y);
+    ctx.fillStyle = p.warn ? '#ff8a6a' : p.info ? '#8fd3ff' : p.big ? '#ffe36a' : '#ffffff'; ctx.fillText(p.text, x, y);
+  }
+  ctx.globalAlpha = 1;
+
+  if (META.reports === 0 && META.runScore === 0 && now < 25) {
+    ctx.font = '15px system-ui'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.textAlign = 'center';
+    ctx.fillText('Hold left mouse to Hum: it pushes sheep toward the green tractor beam.   E = upgrades', W / 2, H - 24);
+  }
+}
+
+function drawSaucer(x, y, sc, hull, lights, mother) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc);
+  if (!mother) { ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(6, 22, 20, 7, 0, 0, 7); ctx.fill(); }
+  ctx.fillStyle = 'rgba(170,240,255,0.85)'; ctx.beginPath(); ctx.ellipse(0, -6, 10, 9, 0, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = hull; ctx.beginPath(); ctx.ellipse(0, 0, 24, 8, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#5d6a78'; ctx.beginPath(); ctx.ellipse(0, 3, 16, 4, 0, 0, Math.PI); ctx.fill();
+  const nL = Math.min(12, lights);
+  for (let i = 0; i < nL; i++) { const ang = Math.PI * (i + 0.5) / nL; const on = Math.sin(now * 6 + i) > 0;
+    ctx.fillStyle = on ? '#b6ff7a' : '#4a7a3a'; ctx.beginPath(); ctx.arc(-Math.cos(ang) * 20, Math.sin(ang) * 4, 1.8, 0, 7); ctx.fill(); }
+  if (!mother) { ctx.fillStyle = '#7dff5a'; ctx.beginPath(); ctx.arc(0, -9, 2.2, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
+// ================== UI ==================
+const $ = id => document.getElementById(id);
+let upBtns = {}, rlBtns = {}, zoneBtns = {};
+// Only touch the DOM when content changed: replacing children mid-click would swallow the click.
+function setHTML(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
+const dot = b => `<span class="dot" style="background:${BREEDS[b].fleece}"></span>`;
+function buildUpButtons() {
+  const el = $('ups'); el.innerHTML = ''; upBtns = {};
+  for (const u of UPS) {
+    if (!inZone(u)) continue;
+    const b = document.createElement('button'); b.className = 'up';
+    b.onclick = () => buy(u); upBtns[u.id] = b; el.appendChild(b);
+  }
+}
+function buildUI() {
+  buildUpButtons();
+  const rl = $('rl');
+  for (const r of RL) { const b = document.createElement('button'); b.className = 'up research'; b.onclick = () => buyRL(r); rlBtns[r.id] = b; rl.appendChild(b); }
+  const sl = $('sliders');
+  for (const [key, label, min, max, st] of SLIDERS) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${st}" value="${T[key]}"><span>${T[key]}</span>`;
+    const inp = row.querySelector('input'), out = row.querySelector('span');
+    inp.oninput = () => { T[key] = parseFloat(inp.value); out.textContent = inp.value; };
+    sl.appendChild(row);
+  }
+  $('bCash').onclick = () => { for (const b of zone.breeds) zs.wallet[b] += 1000; refreshUI(); };
+  $('bRes').onclick = () => { META.research += 20; refreshUI(); };
+  $('bScore').onclick = () => { META.runScore += 2000; refreshUI(); };
+  $('bFlock').onclick = () => spawnFlock(20);
+  $('bClear').onclick = () => { sheep = []; };
+  $('bWipe').onclick = () => { if (confirm('Wipe save and restart?')) { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} location.reload(); } };
+  for (const z of ZONES) {
+    const b = document.createElement('button'); b.className = 'zone';
+    b.onclick = () => { if (z !== zone && zoneUnlocked(z)) setZone(z); };
+    zoneBtns[z.id] = b; $('zones').appendChild(b);
+  }
+  $('reportBox').innerHTML = `<div id="repScore"></div><div class="big" id="repGain"></div>
+    <div style="font-size:11.5px;color:#9fb0c8">Resets all saucer upgrades and fleece in every zone. Keeps Research, Lab upgrades and zones.</div>
+    <button id="bReport"></button>`;
+  $('bReport').onclick = onReportClick;
+  $('bShop').onclick = () => setShop(true); $('bClose').onclick = () => setShop(false);
+  $('autoChk').onchange = e => { META.autoOn = e.target.checked; save(); };
+  refreshUI();
+}
+function fmtVal(u, l) { const v = u.val(l); return (typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(2) : v) + (u.unit ? ' ' + u.unit : ''); }
+function upVisible(u) {
+  if (u.needs && lvl[u.needs] === 0) return false;
+  if (u.breed) { // breed unlocks appear one at a time, in zone order
+    const idx = zone.breeds.indexOf(u.breed); if (idx <= 0) return false;
+    if (lvl[u.id] > 0) return false;
+    return idx === 1 || lvl['b_' + zone.breeds[idx - 1]] > 0;
+  }
+  return true;
+}
+function curOf(u) { return zone.cur[u.id]; }
+function curAvailable(b) { return zone.breeds.indexOf(b) === 0 || lvl['b_' + b] > 0; }
+function refreshUI() {
+  // zones (buttons are persistent; only their content changes, so clicks are never lost)
+  for (const z of ZONES) {
+    const b = zoneBtns[z.id], un = zoneUnlocked(z);
+    const html = `${un ? '' : '🔒 '}${z.name}<small>${z.sub}${un ? '' : ' · Research Lab'}</small>`;
+    if (b.innerHTML !== html) b.innerHTML = html;
+    b.disabled = !un; b.classList.toggle('on', z === zone);
+  }
+  // wallet
+  $('wallet').innerHTML = zone.breeds.filter(curAvailable).map(b => `<span class="chip" title="${BREEDS[b].name} fleece">${dot(b)}${fmt(zs.wallet[b] || 0)}</span>`).join('');
+  // upgrades
+  for (const u of UPS) {
+    const b = upBtns[u.id]; if (!b) continue;
+    const vis = upVisible(u); b.style.display = vis ? '' : 'none'; if (!vis) continue;
+    const l = lvl[u.id], maxed = l >= u.max, c = cost(u), cur = curOf(u), have = zs.wallet[cur] || 0;
+    const usable = curAvailable(cur);
+    let detail;
+    if (u.breed) detail = `${BREEDS[u.breed].note} · gives ${dot(u.breed)} fleece`;
+    else if (u.id === 'lure' && l === 0) detail = u.unlockText;
+    else { const ds = (zone.desc && zone.desc[u.id]) || u.desc; detail = maxed ? `${ds}: ${fmtVal(u, l)} (max)` : `${ds}: ${fmtVal(u, l)} → <b>${fmtVal(u, l + 1)}</b>`; }
+    if (!usable) detail += ` · <i>paid in ${BREEDS[cur].name} fleece (unlock that breed first)</i>`;
+    setHTML(b, `<div class="t"><span>${u.name}${u.max > 1 ? ` <small>Lv ${l}/${u.max}</small>` : ''}</span><span class="c">${maxed ? 'MAX' : dot(cur) + fmt(c)}</span></div><div class="d">${detail}</div>`);
+    const afford = !maxed && have >= c;
+    b.disabled = !afford; b.classList.toggle('afford', afford); b.classList.toggle('maxed', maxed);
+  }
+  // report
+  const gain = reportGain(META.runScore), ready = META.runScore >= REPORT_MIN;
+  $('repScore').innerHTML = `Run score: <b>${fmt(META.runScore)}</b>${ready ? '' : ` / ${fmt(REPORT_MIN)}`}`;
+  $('repGain').textContent = `+${gain} Research`;
+  const rb = $('bReport');
+  rb.disabled = !ready;
+  rb.textContent = reportArmed ? 'Click again to confirm' : ready ? `Beam-up Report (+${gain})` : 'Not enough data yet';
+  rb.classList.toggle('arm', reportArmed);
+  // research lab
+  const showRL = META.reports > 0 || META.research > 0;
+  $('rlWrap').style.display = showRL ? '' : 'none';
+  $('resAmt').textContent = `· ${fmt(META.research)} Research`;
+  for (const r of RL) {
+    const b = rlBtns[r.id], l = META.rl[r.id], maxed = l >= r.max, c = rlCost(r);
+    let detail = r.fmt ? (maxed ? `${r.desc}: ${r.fmt(l)} (max)` : `${r.desc}: ${r.fmt(l)} → <b>${r.fmt(l + 1)}</b>`) : r.desc;
+    setHTML(b, `<div class="t"><span>${r.name}${r.max > 1 ? ` <small>Lv ${l}/${r.max}</small>` : ''}</span><span class="c">${maxed ? (r.max === 1 ? 'OWNED' : 'MAX') : '🔬 ' + c}</span></div><div class="d">${detail}</div>`);
+    const afford = !maxed && META.research >= c;
+    b.disabled = !afford; b.classList.toggle('afford', afford); b.classList.toggle('maxed', maxed);
+  }
+  $('autoTog').style.display = META.rl.auto > 0 ? '' : 'none';
+  $('autoChk').checked = META.autoOn;
+  // next goal + HUD
+  setHTML($('goal'), nextGoal());
+  $('hudZone').textContent = zone.name; $('hudTwist').textContent = zone.twist || '';
+  const nAff = Object.values(upBtns).filter(b => b.style.display !== 'none' && !b.disabled).length;
+  setHTML($('bShop'), `Upgrades <kbd>E</kbd>${nAff ? ` · <b style="color:#b6ff7a">${nAff} affordable</b>` : ''}`);
+  $('bShop').classList.toggle('hot', nAff > 0);
+}
+function nextGoal() {
+  const gain = reportGain(META.runScore);
+  if (META.reports === 0 && META.runScore < REPORT_MIN) return `<b>Next:</b> gather ${fmt(REPORT_MIN)} run score for your first Beam-up Report (${fmt(META.runScore)} / ${fmt(REPORT_MIN)})`;
+  if (META.rl.yield === 0) { // point the first report at the big ×2 so the reset feels like a boost
+    const yc = rlCost(RL.find(r => r.id === 'yield'));
+    if (META.research >= yc) return `<b>Next:</b> buy <b>Fleece yield</b> in the Research Lab: all fleece ×2`;
+    if (META.reports === 0) return `<b>Next:</b> send your first <b>Beam-up Report</b> (+${gain} Research), then buy <b>Fleece yield</b>: all fleece ×2`;
+  }
+  if (!zoneUnlocked(ZMAP.hill)) {
+    const need = rlCost(RL[0]);
+    if (META.research >= need) return `<b>Next:</b> buy <b>Hillside coordinates</b> in the Research Lab`;
+    return `<b>Next:</b> reach ${need} Research for Hillside (have ${META.research}; report now: +${gain})`;
+  }
+  if (zone.id === 'meadow') return `<b>Next:</b> Hillside scores ×2: switch zones once your saucer can handle a slope`;
+  return `<b>Next:</b> report when the gain is worth it (+${gain} now) and spend Research to climb back faster`;
+}
+let reportArmed = false, armTimer = null;
+function onReportClick() {
+  if (META.runScore < REPORT_MIN) return;
+  if (!reportArmed) { reportArmed = true; clearTimeout(armTimer); armTimer = setTimeout(() => { reportArmed = false; refreshUI(); }, 3000); refreshUI(); return; }
+  reportArmed = false; doReport();
+}
+function doReport() {
+  finalizeHaul();
+  const gain = reportGain(META.runScore);
+  META.research += gain; META.reports++; META.runScore = 0; META.bestGain = Math.max(META.bestGain, gain);
+  for (const z of ZONES) if (zoneUnlocked(z)) ZS[z.id] = newZoneState(z);
+  setZone(zone, true); buildUpButtons();
+  popups.push({x: W / 2, y: H / 2, text: `REPORT SENT · +${gain} Research`, t: 0, big: true, info: true});
+  ensureAudio(); tone(523, 0.15, 'triangle', 0.06); setTimeout(() => tone(784, 0.25, 'triangle', 0.06), 120);
+  save(); refreshUI();
+}
+function buy(u) {
+  const c = cost(u), cur = curOf(u);
+  if (lvl[u.id] >= u.max || (zs.wallet[cur] || 0) < c) return;
+  zs.wallet[cur] -= c; lvl[u.id]++; ensureAudio(); tone(520, 0.08, 'square', 0.04); tone(780, 0.12, 'square', 0.03);
+  if (u.breed) spawnFlock(6);
+  save(); refreshUI();
+}
+function buyRL(r) {
+  const c = rlCost(r); if (META.rl[r.id] >= r.max || META.research < c) return;
+  META.research -= c; META.rl[r.id]++;
+  if (r.zone) { const z = ZMAP[r.zone]; ZS[z.id] = newZoneState(z); popups.push({x: W / 2, y: H / 2, text: `${z.name} unlocked!`, t: 0, big: true, info: true}); }
+  ensureAudio(); tone(660, 0.1, 'triangle', 0.05); tone(990, 0.15, 'triangle', 0.04);
+  save(); refreshUI();
+}
+function autoBuy() {
+  let best = null, bestC = Infinity;
+  for (const u of UPS) {
+    if (!inZone(u) || !upVisible(u) || lvl[u.id] >= u.max) continue;
+    const c = cost(u); if ((zs.wallet[curOf(u)] || 0) >= c && c < bestC) { best = u; bestC = c; }
+  }
+  if (best) buy(best);
+}
+function renderStats() {
+  const perMin = Math.round(S.recent.reduce((a, r) => a + r.v, 0));
+  const rows = [['Score rate (last min)', perMin + '/min'], ['Sheep in zone', sheep.length], ['Herd now / largest', `${herdInfo.size} / ${S.largest}`],
+    ['Beamed up', S.beamed], ['Best haul (score)', S.best], ['Best chain', S.bestChain], ['Panics / escaped', `${S.panics} / ${S.escaped}`],
+    ['Reports sent', META.reports], ['Research (unspent)', fmt(META.research)]];
+  $('stats').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+}
+
+// ================== Input ==================
+function setShop(open) {
+  if (input.shop === open) return;
+  input.shop = open; $('panel').classList.toggle('open', open);
+  if (open) { input.hum = false; input.aim = false; ufo.tx = ufo.x; ufo.ty = ufo.y; } else input.glide = true;
+}
+cv.addEventListener('pointermove', e => { const r = cv.getBoundingClientRect(); input.mx = e.clientX - r.left; input.my = e.clientY - r.top;
+  if (!input.inside) input.glide = true; input.inside = true; });
+cv.addEventListener('pointerdown', e => { ensureAudio();
+  if (input.shop) { setShop(false); return; } // a click on the field just closes the shop
+  if (e.button === 0) input.hum = true; if (e.button === 2 && lvl.lure > 0) { input.aim = true; ufo.tx = ufo.x; ufo.ty = ufo.y; }
+  cv.setPointerCapture(e.pointerId); });
+addEventListener('pointerup', e => {
+  if (e.button === 0) input.hum = false;
+  if (e.button === 2 && input.aim) { const tg = aimTarget(); input.aim = false; input.glide = true; throwClover(tg.x, tg.y); }
+});
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerleave', () => { input.inside = false; input.hum = false; input.aim = false; ufo.tx = ufo.x; ufo.ty = ufo.y; });
+addEventListener('keydown', e => {
+  if (e.code === 'KeyE' || e.code === 'Tab' || (e.code === 'Escape' && input.shop)) { e.preventDefault(); if (!e.repeat) setShop(!input.shop); return; }
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) dropClover(); }
+  if (e.code === 'KeyD') { // dev tuning lives in the shop panel: open it and jump there
+    const d = $('dev'), show = d.style.display !== 'block' || !input.shop;
+    d.style.display = show ? 'block' : 'none';
+    if (show) { setShop(true); $('panel').scrollTop = d.offsetTop - 8; } // scroll the panel only, never the page
+  }
+});
+
+// ================== Loop ==================
+let last = performance.now(), uiT = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  const sub = 2; for (let i = 0; i < sub; i++) { now += dt / sub; step(dt / sub); }
+  draw();
+  uiT += dt; if (uiT > 0.25) { uiT = 0; renderStats(); refreshUI(); }
+  requestAnimationFrame(frame);
+}
+load(); resize(); buildUI();
+spawnFlock(10); spawnFlock(8);
+ufo.x = ufo.tx = input.mx = W * 0.3; ufo.y = ufo.ty = input.my = H * 0.5;
+requestAnimationFrame(frame);
+window.__game = {T, META, ZS, S, ufo, input, get zone() { return zone; }, get lvl() { return lvl; }, get sheep() { return sheep; },
+  spawnFlock, V, setZone, setShop, BREEDS, throwClover, aimTarget, clover, sim(sec) { for (let t = 0; t < sec; t += 1 / 120) { now += 1 / 120; step(1 / 120); } }, ZMAP, doReport, buyRL, RL, get herd() { return herdInfo; }};
+</script>
+</body>
+</html>

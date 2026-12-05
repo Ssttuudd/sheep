@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sweep Toy v0.1</title>
+<style>
+  html,body{margin:0;height:100%;background:#14161a;color:#d8dbe0;font:13px/1.35 system-ui,Segoe UI,sans-serif;overflow:hidden}
+  #wrap{display:flex;height:100%}
+  canvas{flex:1;display:block;cursor:none;min-width:0}
+  #panel{width:270px;padding:12px 14px;background:#1b1e24;overflow:auto;border-left:1px solid #2a2f38;box-sizing:border-box}
+  h1{font-size:15px;margin:0 0 4px}
+  h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#8a93a3;margin:14px 0 6px}
+  .help{color:#9aa3b2;font-size:12px}
+  .row{display:grid;grid-template-columns:96px 1fr 44px;align-items:center;gap:6px;margin:3px 0}
+  .row input{width:100%}
+  .row span{text-align:right;font-variant-numeric:tabular-nums;color:#c7ccd5}
+  .tier{display:flex;align-items:center;gap:6px;margin:2px 0;cursor:pointer}
+  .sw{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .tier small{color:#7f8898;margin-left:auto}
+  #stats div{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+  #stats b{color:#fff}
+  button{background:#2a3040;color:#dfe3ea;border:1px solid #3a4152;border-radius:4px;padding:4px 8px;margin:2px 2px 0 0;cursor:pointer;font:inherit}
+  button:hover{background:#343c50}
+  kbd{background:#2a3040;border-radius:3px;padding:0 4px;font-size:11px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="panel">
+    <h1>Sweep Toy v0.1</h1>
+    <div class="help">
+      Hold <kbd>Mouse</kbd> to push. Herd Bits into the Collector (right).
+      Deposits within the chain window build a <b>Haul</b> multiplier.<br>
+      <kbd>Space</kbd> always-on push · <kbd>1</kbd>–<kbd>7</kbd> spawn tier wave ·
+      <kbd>W</kbd> wave · <kbd>R</kbd> clear
+    </div>
+    <h2>Stats</h2>
+    <div id="stats"></div>
+    <h2>Tiers in waves</h2>
+    <div id="tiers"></div>
+    <h2>Tuning</h2>
+    <div id="sliders"></div>
+    <div style="margin-top:8px">
+      <button id="bWave">Spawn wave</button><button id="bClear">Clear</button><button id="bReset">Reset stats</button>
+    </div>
+  </div>
+</div>
+<script>
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0;
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+function resize() {
+  const r = cv.getBoundingClientRect();
+  W = r.width; H = r.height;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize);
+
+// ---------- Tuning ----------
+const P = {
+  force: 1400,     // push acceleration at cursor centre (px/s^2 per unit mass)
+  radius: 110,     // push radius (px)
+  sweep: 0.5,      // how much Bits inherit cursor motion
+  drag: 3.5,       // base drag per second
+  collR: 70,       // collector radius
+  chainWin: 1.5,   // seconds between deposits to keep a Haul alive
+  spawnEvery: 4,   // seconds between auto waves (0 = off)
+  waveSize: 40,
+  maxBits: 400,
+};
+const SLIDERS = [
+  ['force', 'Force', 200, 4000, 50],
+  ['radius', 'Reach', 40, 260, 5],
+  ['sweep', 'Sweep carry', 0, 1.5, 0.05],
+  ['drag', 'Drag', 0.5, 10, 0.1],
+  ['collR', 'Collector', 30, 160, 5],
+  ['chainWin', 'Chain window', 0.3, 4, 0.1],
+  ['spawnEvery', 'Wave every s', 0, 15, 0.5],
+  ['waveSize', 'Wave size', 5, 150, 5],
+  ['maxBits', 'Max Bits', 50, 800, 25],
+];
+
+// fric = multiplier on drag; value = banked value per Bit
+const TYPES = {
+  basic:    {name:'Basic',    color:'#9bd36a', r:6,  mass:1,   fric:1,    value:1, on:true,  note:'baseline'},
+  heavy:    {name:'Heavy',    color:'#b5814f', r:10, mass:4,   fric:1.2,  value:5, on:false, note:'needs Force'},
+  rolling:  {name:'Rolling',  color:'#e8c94a', r:6,  mass:1,   fric:0.12, value:2, on:false, note:'overshoots'},
+  sticky:   {name:'Sticky',   color:'#c65ad9', r:7,  mass:1.5, fric:1,    value:3, on:false, note:'clumps'},
+  splitting:{name:'Splitting',color:'#4ab8e6', r:11, mass:2,   fric:1,    value:2, on:false, note:'splits on wall hit'},
+  floating: {name:'Floating', color:'#eef2f6', r:7,  mass:0.6, fric:0.5,  value:3, on:false, note:'drifts from Collector'},
+  fragile:  {name:'Fragile',  color:'#ff7f7f', r:6,  mass:0.8, fric:1,    value:6, on:false, note:'breaks if rushed'},
+};
+const TYPE_KEYS = Object.keys(TYPES);
+const FRAGILE_MAX_SPEED = 460, FRAGILE_WALL = 260, SPLIT_WALL = 240;
+
+// ---------- State ----------
+let bits = [];
+let particles = [];
+let popups = [];
+const mouse = {x: 0, y: 0, vx: 0, vy: 0, down: false, inside: false};
+let alwaysOn = false;
+let spawnTimer = 1;
+let gulpPulse = 0;
+const S = {banked: 0, deposited: 0, broken: 0, best: 0, bestChain: 0, hauls: 0, recent: []};
+const haul = {active: false, chain: 0, value: 0, last: 0};
+let now = 0;
+
+function coll() { return {x: W - Math.max(110, P.collR + 40), y: H / 2}; }
+function haulMult(c) { return c <= 20 ? 1 + 0.1 * (c - 1) : 2.9 + 0.025 * (c - 20); }
+
+function makeBit(type, x, y, r) {
+  const T = TYPES[type];
+  return {type, x, y, vx: 0, vy: 0, r: r || T.r, mass: T.mass * (r ? (r / T.r) ** 2 : 1), dead: false, age: 0};
+}
+
+function spawnWave(onlyType) {
+  const enabled = onlyType ? [onlyType] : TYPE_KEYS.filter(k => TYPES[k].on);
+  if (!enabled.length) return;
+  const n = Math.min(P.waveSize, P.maxBits - bits.length);
+  if (n <= 0) return;
+  const clusters = 1 + Math.floor(Math.random() * 3);
+  const centers = [];
+  for (let i = 0; i < clusters; i++) centers.push({x: 60 + Math.random() * (W * 0.6 - 60), y: 60 + Math.random() * (H - 120)});
+  for (let i = 0; i < n; i++) {
+    const c = centers[i % clusters];
+    const a = Math.random() * Math.PI * 2, d = Math.abs(gauss()) * 55;
+    const x = clamp(c.x + Math.cos(a) * d, 15, W - 15), y = clamp(c.y + Math.sin(a) * d, 15, H - 15);
+    const b = makeBit(enabled[Math.floor(Math.random() * enabled.length)], x, y);
+    b.vx = gauss() * 20; b.vy = gauss() * 20;
+    bits.push(b);
+  }
+}
+function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) * 1.6; }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+// ---------- Audio ----------
+let actx = null;
+function ensureAudio() { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } }
+function blip(freq, dur, type, vol) {
+  if (!actx) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol || 0.08, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+
+// ---------- Banking ----------
+function deposit(b) {
+  const T = TYPES[b.type];
+  b.dead = true;
+  S.deposited++;
+  if (haul.active && now - haul.last <= P.chainWin) haul.chain++;
+  else { finalizeHaul(); haul.active = true; haul.chain = 1; haul.value = 0; }
+  haul.value += T.value;
+  haul.last = now;
+  gulpPulse = 1;
+  const semis = Math.min(haul.chain - 1, 30);
+  blip(330 * Math.pow(2, semis / 12), 0.09, 'triangle', 0.06);
+}
+function finalizeHaul() {
+  if (!haul.active) return;
+  const m = haulMult(haul.chain), total = Math.round(haul.value * m);
+  S.banked += total; S.hauls++;
+  S.recent.push({t: now, v: total});
+  if (total > S.best) S.best = total;
+  if (haul.chain > S.bestChain) S.bestChain = haul.chain;
+  const c = coll();
+  if (haul.chain >= 3) {
+    popups.push({x: c.x, y: c.y - P.collR - 16, text: `HAUL ×${haul.chain}  →  +${total}  (×${m.toFixed(2)})`, t: 0, big: haul.chain >= 15});
+    if (haul.chain >= 10) blip(880, 0.25, 'sine', 0.07);
+  }
+  haul.active = false;
+}
+
+function breakBit(b, reason) {
+  b.dead = true; S.broken++;
+  for (let i = 0; i < 8; i++) particles.push({x: b.x, y: b.y, vx: gauss() * 120, vy: gauss() * 120, t: 0, c: TYPES[b.type].color});
+  blip(140, 0.08, 'square', 0.03);
+}
+
+// ---------- Physics ----------
+const CELL = 24;
+function step(dt) {
+  const c = coll();
+  const blowing = (mouse.down || alwaysOn) && mouse.inside;
+  const R = P.radius, R2 = R * R;
+  const newBits = [];
+
+  for (const b of bits) {
+    const T = TYPES[b.type];
+    b.age += dt;
+    // Push field
+    if (blowing) {
+      const dx = b.x - mouse.x, dy = b.y - mouse.y, d2 = dx * dx + dy * dy;
+      if (d2 < R2) {
+        const d = Math.sqrt(d2) || 0.001, fall = 1 - d / R;
+        const a = P.force * fall / b.mass;
+        b.vx += dx / d * a * dt; b.vy += dy / d * a * dt;
+        const k = Math.min(1, P.sweep * fall * 8 * dt / Math.sqrt(b.mass));
+        b.vx += (mouse.vx - b.vx) * k; b.vy += (mouse.vy - b.vy) * k;
+      }
+    }
+    // Floating: drift away from collector, gentle wander
+    if (b.type === 'floating') {
+      const dx = b.x - c.x, dy = b.y - c.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 300) { const f = 90 * (1 - d / 300); b.vx += dx / d * f * dt; b.vy += dy / d * f * dt; }
+      b.vx += Math.sin(now * 1.3 + b.age * 3 + b.x * 0.01) * 25 * dt;
+      b.vy += Math.cos(now * 1.1 + b.age * 2 + b.y * 0.01) * 25 * dt;
+    }
+    // Collector mouth: gentle suction near the rim
+    {
+      const dx = c.x - b.x, dy = c.y - b.y, d = Math.hypot(dx, dy);
+      if (d < P.collR * 1.35 && d > 0.1) { const f = 220 * (1 - d / (P.collR * 1.35)); b.vx += dx / d * f * dt; b.vy += dy / d * f * dt; }
+      if (d < P.collR - b.r * 0.3) { deposit(b); continue; }
+    }
+    // Drag
+    const damp = Math.exp(-P.drag * T.fric * dt);
+    b.vx *= damp; b.vy *= damp;
+    // Fragile: rushed too hard
+    if (b.type === 'fragile' && b.vx * b.vx + b.vy * b.vy > FRAGILE_MAX_SPEED * FRAGILE_MAX_SPEED) { breakBit(b); continue; }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    // Walls
+    let impact = 0;
+    if (b.x < b.r) { impact = Math.max(impact, -b.vx); b.x = b.r; b.vx = -b.vx * 0.4; }
+    if (b.x > W - b.r) { impact = Math.max(impact, b.vx); b.x = W - b.r; b.vx = -b.vx * 0.4; }
+    if (b.y < b.r) { impact = Math.max(impact, -b.vy); b.y = b.r; b.vy = -b.vy * 0.4; }
+    if (b.y > H - b.r) { impact = Math.max(impact, b.vy); b.y = H - b.r; b.vy = -b.vy * 0.4; }
+    if (impact > 0) {
+      if (b.type === 'fragile' && impact > FRAGILE_WALL) { breakBit(b); continue; }
+      if (b.type === 'splitting' && impact > SPLIT_WALL && b.r > 7) {
+        b.dead = true;
+        for (let i = 0; i < 3; i++) {
+          const nb = makeBit('basic', b.x, b.y, 5);
+          const a = Math.random() * Math.PI * 2; nb.vx = b.vx * 0.5 + Math.cos(a) * 90; nb.vy = b.vy * 0.5 + Math.sin(a) * 90;
+          newBits.push(nb);
+        }
+        blip(520, 0.06, 'triangle', 0.04);
+        continue;
+      }
+    }
+  }
+  bits = bits.filter(b => !b.dead);
+  if (newBits.length) bits.push(...newBits);
+
+  // Collisions via spatial grid
+  const grid = new Map();
+  for (let i = 0; i < bits.length; i++) {
+    const b = bits[i], key = ((b.x / CELL) | 0) * 4096 + ((b.y / CELL) | 0);
+    let arr = grid.get(key); if (!arr) grid.set(key, arr = []); arr.push(i);
+  }
+  for (let i = 0; i < bits.length; i++) {
+    const a = bits[i], cx = (a.x / CELL) | 0, cy = (a.y / CELL) | 0;
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const arr = grid.get((cx + ox) * 4096 + (cy + oy)); if (!arr) continue;
+      for (const j of arr) {
+        if (j <= i) continue;
+        const b = bits[j];
+        const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+        const stickyPair = a.type === 'sticky' && b.type === 'sticky';
+        const reach = a.r + b.r + (stickyPair ? 10 : 0);
+        if (d2 >= reach * reach || d2 === 0) continue;
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, minD = a.r + b.r;
+        if (d < minD) {
+          const ov = minD - d, tm = a.mass + b.mass;
+          a.x -= nx * ov * (b.mass / tm); a.y -= ny * ov * (b.mass / tm);
+          b.x += nx * ov * (a.mass / tm); b.y += ny * ov * (a.mass / tm);
+          const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+          if (rv < 0) {
+            const jimp = -(1 + 0.2) * rv / (1 / a.mass + 1 / b.mass);
+            a.vx -= jimp * nx / a.mass; a.vy -= jimp * ny / a.mass;
+            b.vx += jimp * nx / b.mass; b.vy += jimp * ny / b.mass;
+          }
+        }
+        if (stickyPair) {
+          // Spring toward touching + velocity matching = clumps
+          const pull = (d - minD) * 18 * dt;
+          a.vx += nx * pull; a.vy += ny * pull; b.vx -= nx * pull; b.vy -= ny * pull;
+          const mvx = (a.vx + b.vx) / 2, mvy = (a.vy + b.vy) / 2, k = Math.min(1, 4 * dt);
+          a.vx += (mvx - a.vx) * k; a.vy += (mvy - a.vy) * k; b.vx += (mvx - b.vx) * k; b.vy += (mvy - b.vy) * k;
+        }
+      }
+    }
+  }
+
+  // Haul timeout
+  if (haul.active && now - haul.last > P.chainWin) finalizeHaul();
+
+  // Auto waves
+  if (P.spawnEvery > 0) { spawnTimer -= dt; if (spawnTimer <= 0) { spawnWave(); spawnTimer = P.spawnEvery; } }
+
+  for (const p of particles) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; }
+  particles = particles.filter(p => p.t < 0.6);
+  for (const p of popups) p.t += dt;
+  popups = popups.filter(p => p.t < 1.8);
+  gulpPulse = Math.max(0, gulpPulse - dt * 4);
+  S.recent = S.recent.filter(r => now - r.t < 30);
+}
+
+// ---------- Render ----------
+function draw() {
+  ctx.fillStyle = '#14161a'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)'; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  // Collector
+  const c = coll(), chainHot = haul.active ? Math.min(1, haul.chain / 20) : 0;
+  const rr = P.collR * (1 + gulpPulse * 0.06);
+  const g = ctx.createRadialGradient(c.x, c.y, rr * 0.2, c.x, c.y, rr);
+  g.addColorStop(0, `rgba(${40 + chainHot * 200},${30 + chainHot * 120},70,0.9)`);
+  g.addColorStop(1, 'rgba(20,22,30,0.9)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(255,${200 - chainHot * 120},120,${0.4 + gulpPulse * 0.6})`; ctx.lineWidth = 3; ctx.stroke();
+  if (haul.active) {
+    // chain window timer arc
+    const left = 1 - (now - haul.last) / P.chainWin;
+    ctx.strokeStyle = 'rgba(255,230,140,0.9)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(c.x, c.y, rr + 8, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 22px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('×' + haul.chain, c.x, c.y - 8);
+    ctx.font = '12px system-ui'; ctx.fillStyle = '#ffd98a';
+    ctx.fillText('mult ' + haulMult(haul.chain).toFixed(2), c.x, c.y + 14);
+  }
+
+  // Bits
+  for (const b of bits) {
+    const T = TYPES[b.type];
+    ctx.globalAlpha = b.type === 'floating' ? 0.75 : 1;
+    ctx.fillStyle = T.color; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+    if (b.type === 'heavy') { ctx.strokeStyle = '#5c3d22'; ctx.lineWidth = 2.5; ctx.stroke(); }
+    else if (b.type === 'fragile') { ctx.strokeStyle = '#7a2a2a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(b.x - 3, b.y - 3); ctx.lineTo(b.x + 1, b.y); ctx.lineTo(b.x - 1, b.y + 3); ctx.stroke(); }
+    else if (b.type === 'splitting') { ctx.strokeStyle = '#1e5a75'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(b.x - b.r * 0.6, b.y); ctx.lineTo(b.x + b.r * 0.6, b.y); ctx.moveTo(b.x, b.y - b.r * 0.6); ctx.lineTo(b.x, b.y + b.r * 0.6); ctx.stroke(); }
+    else if (b.type === 'rolling') { ctx.fillStyle = '#8a7420'; ctx.beginPath(); ctx.arc(b.x + Math.cos(b.x * 0.2) * 3, b.y + Math.sin(b.x * 0.2) * 3, 1.6, 0, Math.PI * 2); ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+
+  for (const p of particles) { ctx.globalAlpha = 1 - p.t / 0.6; ctx.fillStyle = p.c; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
+  ctx.globalAlpha = 1;
+
+  // Popups
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, 2 * (1 - p.t / 1.8));
+    ctx.font = (p.big ? 'bold 20px' : 'bold 15px') + ' system-ui';
+    ctx.fillStyle = p.big ? '#ffd24a' : '#fff';
+    ctx.fillText(p.text, Math.min(p.x, W - 160), p.y - p.t * 30);
+  }
+  ctx.globalAlpha = 1;
+
+  // Cursor
+  if (mouse.inside) {
+    const blowing = mouse.down || alwaysOn;
+    ctx.strokeStyle = blowing ? 'rgba(160,220,255,0.55)' : 'rgba(160,220,255,0.18)';
+    ctx.lineWidth = blowing ? 2 : 1;
+    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, P.radius, 0, Math.PI * 2); ctx.stroke();
+    if (blowing) { ctx.fillStyle = 'rgba(160,220,255,0.05)'; ctx.fill(); }
+    ctx.fillStyle = '#bfe6ff'; ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  if (alwaysOn) { ctx.fillStyle = '#7fc8ff'; ctx.font = '12px system-ui'; ctx.textAlign = 'left'; ctx.fillText('ALWAYS-ON PUSH', 12, 16); }
+}
+
+// ---------- UI ----------
+const statsEl = document.getElementById('stats');
+function renderStats() {
+  const perMin = S.recent.reduce((s, r) => s + r.v, 0) * 2;
+  const rows = [
+    ['Banked', S.banked], ['Rate (last 30s)', perMin + '/min'], ['Bits on field', bits.length],
+    ['Deposited', S.deposited], ['Hauls', S.hauls], ['Best haul', S.best], ['Best chain', S.bestChain], ['Broken', S.broken],
+  ];
+  statsEl.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+}
+function buildUI() {
+  const tiers = document.getElementById('tiers');
+  TYPE_KEYS.forEach((k, i) => {
+    const T = TYPES[k], lab = document.createElement('label'); lab.className = 'tier';
+    lab.innerHTML = `<input type="checkbox" ${T.on ? 'checked' : ''}><span class="sw" style="background:${T.color}"></span>${i + 1}. ${T.name} <small>${T.note}</small>`;
+    lab.querySelector('input').onchange = e => { T.on = e.target.checked; };
+    tiers.appendChild(lab);
+  });
+  const sl = document.getElementById('sliders');
+  for (const [key, label, min, max, st] of SLIDERS) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<label>${label}</label><input type="range" min="${min}" max="${max}" step="${st}" value="${P[key]}"><span>${P[key]}</span>`;
+    const inp = row.querySelector('input'), out = row.querySelector('span');
+    inp.oninput = () => { P[key] = parseFloat(inp.value); out.textContent = inp.value; };
+    sl.appendChild(row);
+  }
+  document.getElementById('bWave').onclick = () => spawnWave();
+  document.getElementById('bClear').onclick = () => { bits = []; };
+  document.getElementById('bReset').onclick = () => { Object.assign(S, {banked: 0, deposited: 0, broken: 0, best: 0, bestChain: 0, hauls: 0, recent: []}); };
+}
+
+// ---------- Input ----------
+let lastMove = {x: 0, y: 0, t: performance.now()};
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = performance.now();
+  const dt = Math.max(1, t - lastMove.t) / 1000;
+  const k = 0.35;
+  mouse.vx = mouse.vx * (1 - k) + ((x - lastMove.x) / dt) * k;
+  mouse.vy = mouse.vy * (1 - k) + ((y - lastMove.y) / dt) * k;
+  mouse.x = x; mouse.y = y; mouse.inside = true; lastMove = {x, y, t};
+});
+cv.addEventListener('pointerdown', e => { ensureAudio(); mouse.down = true; cv.setPointerCapture(e.pointerId); });
+addEventListener('pointerup', () => { mouse.down = false; });
+cv.addEventListener('pointerleave', () => { mouse.inside = false; });
+cv.addEventListener('pointerenter', () => { mouse.inside = true; });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  ensureAudio();
+  if (e.code === 'Space') { alwaysOn = !alwaysOn; e.preventDefault(); }
+  else if (e.key === 'w' || e.key === 'W') spawnWave();
+  else if (e.key === 'r' || e.key === 'R') bits = [];
+  else if (e.key >= '1' && e.key <= '7') spawnWave(TYPE_KEYS[+e.key - 1]);
+});
+
+// ---------- Loop ----------
+let last = performance.now(), statT = 0;
+function frame(t) {
+  let dt = Math.min(0.05, (t - last) / 1000); last = t;
+  // decay cursor velocity when not moving
+  if (t - lastMove.t > 50) { mouse.vx *= 0.8; mouse.vy *= 0.8; }
+  // substeps for stability
+  const sub = 2;
+  for (let i = 0; i < sub; i++) { now += dt / sub; step(dt / sub); }
+  draw();
+  statT += dt; if (statT > 0.2) { statT = 0; renderStats(); }
+  requestAnimationFrame(frame);
+}
+resize(); buildUI(); spawnWave(); renderStats();
+requestAnimationFrame(frame);
+// test hook
+window.__toy = {P, TYPES, get bits() { return bits; }, S, spawnWave, mouse};
+</script>
+</body>
+</html>
